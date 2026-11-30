@@ -7908,6 +7908,54 @@ public final class CouiBrowserUiEnhancer {
             }
         }
 
+        // EXPERIMENT: once the top controls are fully hidden and at rest, push the full page size to the
+        // renderer again. A 1px change first, so an unchanged size is not ignored.
+        private boolean resizeNudged = false;
+
+        private void nudgePageSize(final View decor) {
+            try {
+                final View holder = diagFind(decor, ".CompositorViewHolder");
+                Object mgr = diagField(holder, "E");
+                Object height = diagField(mgr, "y");
+                Object offset = diagField(mgr, "G");
+                boolean hidden = height instanceof Integer && (Integer) height > 0
+                        && offset instanceof Integer && (Integer) offset == 0
+                        && Boolean.FALSE.equals(diagField(holder, "U"))
+                        && Boolean.FALSE.equals(diagField(holder, "a0"));
+                if (!hidden) {
+                    resizeNudged = false;
+                    return;
+                }
+                if (resizeNudged) return;
+                Object size = diagField(holder, "S");
+                if (!(size instanceof android.graphics.Point)) return;
+                final int w = ((android.graphics.Point) size).x;
+                final int h = ((android.graphics.Point) size).y;
+                final Object web = holder.getClass().getMethod("n").invoke(holder);
+                if (web == null || w <= 0 || h <= 1) return;
+                final Method setSize = Class.forName("org.chromium.content_public.browser.WebContents",
+                        false, holder.getClass().getClassLoader()).getMethod("p2", int.class, int.class);
+                resizeNudged = true;
+                setSize.invoke(web, w, h - 1);
+                postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            // skip if the bar started coming back in the meantime
+                            if (Boolean.FALSE.equals(diagField(holder, "U"))) {
+                                setSize.invoke(web, w, h);
+                                diagWrite("nudge sent " + w + "x" + h);
+                            }
+                        } catch (Throwable t) {
+                            diagWrite("nudge failed: " + t);
+                        }
+                    }
+                }, 48L);
+            } catch (Throwable t) {
+                diagWrite("nudge failed: " + t);
+            }
+        }
+
         private boolean diagStarted = false;
 
         // Some ROMs hide app logs, so also keep a file (restarted on each launch of the nav bar).
@@ -7916,7 +7964,7 @@ public final class CouiBrowserUiEnhancer {
                 java.io.File file = new java.io.File(activity.getExternalFilesDir(null), "couidiag.txt");
                 if (diagStarted && file.length() > 512 * 1024) return;
                 try (java.io.FileWriter w = new java.io.FileWriter(file, diagStarted)) {
-                    if (!diagStarted) w.write("couidiag file build 2\n");
+                    if (!diagStarted) w.write("couidiag file build 3\n");
                     w.write(SystemClock.uptimeMillis() + " " + line + "\n");
                 }
                 diagStarted = true;
@@ -8304,6 +8352,7 @@ public final class CouiBrowserUiEnhancer {
                     if (stateChanged || (now - lastToolbarSyncMs >= syncInterval)) {
                         lastToolbarSyncMs = now;
                         logDiag(decor);
+                        nudgePageSize(decor);
                         hideTopToolbarButtons(decor);
                         styleTopAddressBarGlass(activity, decor, isDark, blurController.isBlurActive());
 

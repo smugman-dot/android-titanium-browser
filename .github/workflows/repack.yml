@@ -105,7 +105,7 @@ jobs:
           base, new = zipfile.ZipFile('base.apk'), zipfile.ZipFile('dist/titanium-coui-r19.apk')
           assert new.testzip() is None
           dex = b''.join(new.read(n) for n in new.namelist() if n.startswith('classes') and n.endswith('.dex'))
-          for marker in (b'CouiSuggestionsCardDrawable', b'couidiag file build 2'):
+          for marker in (b'CouiSuggestionsCardDrawable', b'couidiag file build 3'):
               assert marker in dex, marker
               print('found', marker.decode())
           libs = lambda z: {i.filename: (i.file_size, i.compress_type) for i in z.infolist() if i.filename.endswith('.so')}
