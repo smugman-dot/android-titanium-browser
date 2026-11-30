@@ -1,0 +1,105 @@
+name: Repack COUI APK
+
+# Swaps the COUI Java classes from this branch into the prebuilt r18 APK (which already
+# contains the smali hooks). No Chromium compile, runs on a free GitHub-hosted runner.
+# Only valid while a change needs no new smali hooks.
+on:
+  workflow_dispatch:
+  push:
+    branches: [round19-apk]
+
+permissions:
+  contents: read
+
+env:
+  BASE_REPO: ampereforest/android-titanium-browser
+  BASE_TAG: v156.0.8078.79-coui-r18
+  APKTOOL_VERSION: 2.12.1
+
+jobs:
+  repack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download base APK and apktool
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$BASE_TAG" -R "$BASE_REPO" --json assets --jq '.assets[].name'
+          gh release download "$BASE_TAG" -R "$BASE_REPO" -p '*.apk' -D base
+          gh release download "v$APKTOOL_VERSION" -R iBotPeaches/Apktool -p '*.jar' -D tools
+          mv tools/*.jar tools/apktool.jar
+          ls -l base
+          # prefer an arm64 asset; otherwise there must be exactly one APK
+          APK=$(ls base/*.apk | grep -i arm64 | head -n1 || true)
+          if [ -z "$APK" ]; then
+            [ "$(ls base/*.apk | wc -l)" = 1 ] || { echo "Cannot tell which APK to use"; exit 1; }
+            APK=$(ls base/*.apk)
+          fi
+          cp "$APK" base.apk
+
+      - name: Compile COUI classes
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          JAR=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -n1)/android.jar
+          echo "BT=$BT" >> "$GITHUB_ENV"
+          mkdir -p out/classes out/dex
+          javac -nowarn -source 17 -target 17 -classpath "$JAR" -d out/classes coui/java/org/chromium/chrome/browser/coui/*.java
+          "$BT/d8" --release --min-api 29 --lib "$JAR" --output out/dex $(find out/classes -name '*.class')
+
+      - name: Swap classes into the APK
+        run: |
+          set -euo pipefail
+          java -jar tools/apktool.jar d -r -o apk base.apk
+          # turn our dex into smali by decoding it as a tiny archive
+          (cd out/dex && zip -q ../new.zip classes.dex)
+          java -jar tools/apktool.jar d -r -f -o out/new out/new.zip
+          PKG=org/chromium/chrome/browser/coui
+          replaced=0
+          for src in coui/java/$PKG/*.java; do
+            name=$(basename "$src" .java)
+            old=$(find apk -path "*/$PKG/$name.smali" -o -path "*/$PKG/$name\$*.smali")
+            if [ -n "$old" ]; then
+              echo "$old" | xargs -d '\n' rm
+              replaced=$((replaced+1))
+            fi
+          done
+          [ -z "$(find apk -path "*/$PKG/CouiBrowserUiEnhancer.smali")" ]
+          [ "$replaced" -gt 0 ] || { echo "No COUI classes in the base APK; wrong base?"; exit 1; }
+          # a separate new dex avoids the 64k reference limit of the existing ones
+          n=2; while [ -e "apk/smali_classes$n" ]; do n=$((n+1)); done
+          mkdir -p "apk/smali_classes$n"
+          cp -r out/new/smali/. "apk/smali_classes$n/"
+          java -jar tools/apktool.jar b -o out/unsigned.apk apk
+
+      - name: Align and sign
+        env:
+          LOCAL_TEST_JKS: ${{ secrets.LOCAL_TEST_JKS }}
+          STORE_TEST_JKS: ${{ secrets.STORE_TEST_JKS }}
+        run: |
+          set -euo pipefail
+          "$BT/zipalign" -P 16 -f 4 out/unsigned.apk out/aligned.apk
+          KS="$RUNNER_TEMP/sign.jks"
+          if [ -n "$LOCAL_TEST_JKS" ] && [ -n "$STORE_TEST_JKS" ]; then
+            echo "$LOCAL_TEST_JKS" | base64 -d > "$RUNNER_TEMP/local.properties"
+            echo "$STORE_TEST_JKS" | base64 -d > "$KS"
+            source "$RUNNER_TEMP/local.properties"
+          else
+            echo "::warning::No signing secrets, using a one-off key. A later build cannot install over this one."
+            keyAlias=temp; storePassword=$(openssl rand -hex 16); keyPassword=$storePassword
+            keytool -genkeypair -keystore "$KS" -alias "$keyAlias" -storepass "$storePassword" -keypass "$keyPassword" \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=COUI test build"
+          fi
+          mkdir -p dist
+          "$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$storePassword" --key-pass "pass:$keyPassword" \
+            --ks-key-alias "$keyAlias" --out dist/titanium-coui-r19.apk out/aligned.apk
+          "$BT/apksigner" verify --verbose dist/titanium-coui-r19.apk
+          rm -f "$KS" "$RUNNER_TEMP/local.properties"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: titanium-coui-r19
+          path: dist/titanium-coui-r19.apk
+          if-no-files-found: error
