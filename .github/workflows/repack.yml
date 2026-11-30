@@ -98,6 +98,21 @@ jobs:
           "$BT/apksigner" verify --verbose dist/titanium-coui-r19.apk
           rm -f "$KS" "$RUNNER_TEMP/local.properties"
 
+      - name: Check the finished APK
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          base, new = zipfile.ZipFile('base.apk'), zipfile.ZipFile('dist/titanium-coui-r19.apk')
+          assert new.testzip() is None
+          dex = b''.join(new.read(n) for n in new.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          for marker in (b'CouiSuggestionsGlassDrawable', b'coui_suggest_glass'):
+              assert marker in dex, marker
+              print('found', marker.decode())
+          libs = lambda z: {i.filename: (i.file_size, i.compress_type) for i in z.infolist() if i.filename.endswith('.so')}
+          assert libs(base) == libs(new), 'native libraries differ from base'
+          print('native libs unchanged:', sorted(libs(new)))
+          PY
+
       - uses: actions/upload-artifact@v4
         with:
           name: titanium-coui-r19
