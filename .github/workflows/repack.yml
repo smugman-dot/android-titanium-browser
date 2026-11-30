@@ -68,8 +68,8 @@ jobs:
           done
           [ -z "$(find apk -path "*/$PKG/CouiBrowserUiEnhancer.smali")" ]
           [ "$replaced" -gt 0 ] || { echo "No COUI classes in the base APK; wrong base?"; exit 1; }
-          # EXPERIMENT: leave the Viz browser-controls offset tags empty, so Viz does not move
-          # the bars or the page on its own
+          # Round 19 smali hook (see coui/SMALI_HOOKS.md): leave the Viz browser-controls
+          # offset tags empty. Fixes the empty band at the bottom of the page.
           python3 - <<'PY'
           import pathlib, re
           p = pathlib.Path('apk/smali/tkf.smali')
@@ -116,9 +116,10 @@ jobs:
           base, new = zipfile.ZipFile('base.apk'), zipfile.ZipFile('dist/titanium-coui-r19.apk')
           assert new.testzip() is None
           dex = b''.join(new.read(n) for n in new.namelist() if n.startswith('classes') and n.endswith('.dex'))
-          for marker in (b'CouiSuggestionsCardDrawable', b'couidiag file build 4'):
+          for marker in (b'CouiSuggestionsCardDrawable',):
               assert marker in dex, marker
               print('found', marker.decode())
+          assert b'couidiag' not in dex.lower(), 'debug logging still present'
           libs = lambda z: {i.filename: (i.file_size, i.compress_type) for i in z.infolist() if i.filename.endswith('.so')}
           assert libs(base) == libs(new), 'native libraries differ from base'
           print('native libs unchanged:', sorted(libs(new)))

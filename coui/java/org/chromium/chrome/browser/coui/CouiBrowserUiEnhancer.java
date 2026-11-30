@@ -2806,7 +2806,7 @@ public final class CouiBrowserUiEnhancer {
     // Round 19: ColorOS 17 omnibox search results card (suggestions dropdown)
     // =========================================================================
 
-    private static final float SUGGEST_CORNER_DP = 16f;
+    private static final float SUGGEST_CORNER_DP = 24f;
     private static final float SUGGEST_SIDE_INSET_DP = 12f;
     private static final float SUGGEST_TOP_INSET_DP = 8f;
     private static final String SUGGEST_STYLED_TAG = "coui_suggest_glass";
@@ -2877,8 +2877,8 @@ public final class CouiBrowserUiEnhancer {
     }
 
     /**
-     * Restyles the suggestions list as a flat ColorOS 17 card: neutral surface (#2B2B2B dark /
-     * #FFFFFF light), 16dp corners, 12dp side margins, no glow, rim or blur. Row backgrounds are made
+     * Restyles the suggestions list as a flat ColorOS 17 card: neutral surface (shaded dark grey /
+     * white), 24dp corners, 12dp side margins, no glow, rim or blur. Row backgrounds are made
      * transparent (ripples are kept for press feedback).
      */
     static void styleOmniboxSuggestions(Activity activity, ViewGroup list, boolean isDark) {
@@ -2936,7 +2936,7 @@ public final class CouiBrowserUiEnhancer {
         }
     }
 
-    /** Keyboard-key style card behind the omnibox suggestions. */
+    /** ColorOS 17 style card behind the omnibox suggestions: soft shading and a light-catching edge. */
     static final class CouiSuggestionsCardDrawable extends Drawable {
         private final Context ctx;
         private boolean isDark;
@@ -2962,17 +2962,23 @@ public final class CouiBrowserUiEnhancer {
             float r = dpF(ctx, SUGGEST_CORNER_DP);
             rf.set(b.left + side, b.top + dpF(ctx, SUGGEST_TOP_INSET_DP), b.right - side, b.bottom);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(isDark ? 0xFF2B2B2B : 0xFFFFFFFF);
+            paint.setColor(0xFFFFFFFF);
+            paint.setShader(new LinearGradient(0f, rf.top, 0f, rf.bottom,
+                    isDark ? 0xFF2C2C2C : 0xFFFFFFFF, isDark ? 0xFF242424 : 0xFFFAFAFB,
+                    Shader.TileMode.CLAMP));
             canvas.drawRoundRect(rf, r, r, paint);
-            if (isDark) {
-                // the faint edge the keyboard keys have
-                float stroke = dpF(ctx, 0.7f);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(stroke);
-                paint.setColor(0x14FFFFFF);
-                rf.inset(stroke / 2f, stroke / 2f);
-                canvas.drawRoundRect(rf, r, r, paint);
-            }
+
+            // Neutral edge, brightest at the top-left and bottom-right like the system's glass tiles
+            float stroke = dpF(ctx, 1f);
+            rf.inset(stroke / 2f, stroke / 2f);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
+                    isDark ? new int[]{0x52FFFFFF, 0x0DFFFFFF, 0x0DFFFFFF, 0x2EFFFFFF}
+                            : new int[]{0x0F000000, 0x0A000000, 0x0A000000, 0x14000000},
+                    new float[]{0f, 0.3f, 0.7f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(rf, r - stroke / 2f, r - stroke / 2f, paint);
+            paint.setShader(null);
         }
 
         @Override public void setAlpha(int alpha) {}
@@ -7855,106 +7861,6 @@ public final class CouiBrowserUiEnhancer {
             return false;
         }
 
-        // TEMPORARY: logs Chromium's page sizing state to find the bottom band (logcat tag CouiDiag).
-        private String lastDiag = "";
-
-        private static Object diagField(Object o, String name) {
-            if (o == null) return null;
-            try {
-                Field f = o.getClass().getDeclaredField(name);
-                f.setAccessible(true);
-                return f.get(o);
-            } catch (Throwable t) {
-                return "?";
-            }
-        }
-
-        private static View diagFind(View v, String suffix) {
-            if (v.getClass().getName().endsWith(suffix)) return v;
-            if (v instanceof ViewGroup) {
-                ViewGroup g = (ViewGroup) v;
-                for (int i = 0; i < g.getChildCount(); i++) {
-                    View r = diagFind(g.getChildAt(i), suffix);
-                    if (r != null) return r;
-                }
-            }
-            return null;
-        }
-
-        private static String diagSize(View v) {
-            if (v == null) return "null";
-            int[] at = new int[2];
-            v.getLocationInWindow(at);
-            return v.getWidth() + "x" + v.getHeight() + "@" + at[1];
-        }
-
-        private void logDiag(View decor) {
-            try {
-                View holder = diagFind(decor, ".CompositorViewHolder");
-                StringBuilder sb = new StringBuilder("decor=" + diagSize(decor) + " holder=" + diagSize(holder));
-                Object mgr = diagField(holder, "E");
-                for (String n : new String[]{"y", "z", "A", "B", "E", "F", "G", "H", "I"}) {
-                    sb.append(" m.").append(n).append('=').append(diagField(mgr, n));
-                }
-                for (String n : new String[]{"U", "V", "a0", "k0", "d0", "g0", "h0", "i0", "S"}) {
-                    sb.append(" h.").append(n).append('=').append(diagField(holder, n));
-                }
-                Object insets = diagField(holder, "b0");
-                if (insets != null) {
-                    Method get = insets.getClass().getMethod("b");
-                    Object value = get.invoke(insets);
-                    sb.append(" inset.a=").append(diagField(value, "a")).append(" inset.b=").append(diagField(value, "b"));
-                }
-                if (holder != null) {
-                    Method contentView = holder.getClass().getMethod("e");
-                    sb.append(" content=").append(diagSize((View) contentView.invoke(holder)));
-                    sb.append(" compositor=").append(diagSize(diagFind(holder, ".CompositorView")));
-                }
-                String out = sb.toString();
-                if (!out.equals(lastDiag)) {
-                    lastDiag = out;
-                    Log.i("CouiDiag", out);
-                    diagWrite(out);
-                }
-            } catch (Throwable t) {
-                Log.w("CouiDiag", "failed", t);
-                diagWrite("failed: " + t);
-            }
-        }
-
-        private String lastBgDiag = "";
-
-        private void diagBackgrounds(View v, int minH, StringBuilder out) {
-            if (!v.isShown()) return;
-            Drawable bg = v.getBackground();
-            if (bg != null && v.getHeight() >= minH) {
-                out.append("\n  bg ").append(v.getClass().getName()).append(" id=").append(Integer.toHexString(v.getId()))
-                        .append(' ').append(diagSize(v)).append(' ').append(bg.getClass().getSimpleName());
-                if (bg instanceof ColorDrawable) {
-                    out.append(" #").append(Integer.toHexString(((ColorDrawable) bg).getColor()));
-                }
-            }
-            if (v instanceof ViewGroup) {
-                ViewGroup g = (ViewGroup) v;
-                for (int i = 0; i < g.getChildCount(); i++) diagBackgrounds(g.getChildAt(i), minH, out);
-            }
-        }
-
-        private boolean diagStarted = false;
-
-        // Some ROMs hide app logs, so also keep a file (restarted on each launch of the nav bar).
-        private void diagWrite(String line) {
-            try {
-                java.io.File file = new java.io.File(activity.getExternalFilesDir(null), "couidiag.txt");
-                if (diagStarted && file.length() > 512 * 1024) return;
-                try (java.io.FileWriter w = new java.io.FileWriter(file, diagStarted)) {
-                    if (!diagStarted) w.write("couidiag file build 4\n");
-                    w.write(SystemClock.uptimeMillis() + " " + line + "\n");
-                }
-                diagStarted = true;
-            } catch (Throwable ignored) {}
-        }
-
         /** Called on every Chromium BrowserControlsManager.notifyControlOffsetChanged() scroll frame. */
         void onChromiumControlsOffset(View controlContainer, int rawTopOffsetPx) {
             cachedControlContainer = controlContainer;
@@ -8335,7 +8241,6 @@ public final class CouiBrowserUiEnhancer {
                     long syncInterval = (urlFocused || isInViewBackdropMode()) ? 120L : 500L;
                     if (stateChanged || (now - lastToolbarSyncMs >= syncInterval)) {
                         lastToolbarSyncMs = now;
-                        logDiag(decor);
                         hideTopToolbarButtons(decor);
                         styleTopAddressBarGlass(activity, decor, isDark, blurController.isBlurActive());
 
@@ -8343,12 +8248,6 @@ public final class CouiBrowserUiEnhancer {
                         ViewGroup suggestions = urlFocused ? resolveSuggestionsDropdown(decor) : null;
                         if (suggestions != null) {
                             styleOmniboxSuggestions(activity, suggestions, isDark);
-                            StringBuilder bgOut = new StringBuilder("search backgrounds:");
-                            diagBackgrounds(decor, decor.getHeight() / 4, bgOut);
-                            if (!bgOut.toString().equals(lastBgDiag)) {
-                                lastBgDiag = bgOut.toString();
-                                diagWrite(lastBgDiag);
-                            }
                         }
                     }
 
