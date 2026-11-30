@@ -7900,10 +7900,27 @@ public final class CouiBrowserUiEnhancer {
                 if (!out.equals(lastDiag)) {
                     lastDiag = out;
                     Log.i("CouiDiag", out);
+                    diagWrite(out);
                 }
             } catch (Throwable t) {
                 Log.w("CouiDiag", "failed", t);
+                diagWrite("failed: " + t);
             }
+        }
+
+        private boolean diagStarted = false;
+
+        // Some ROMs hide app logs, so also keep a file (restarted on each launch of the nav bar).
+        private void diagWrite(String line) {
+            try {
+                java.io.File file = new java.io.File(activity.getExternalFilesDir(null), "couidiag.txt");
+                if (diagStarted && file.length() > 512 * 1024) return;
+                try (java.io.FileWriter w = new java.io.FileWriter(file, diagStarted)) {
+                    if (!diagStarted) w.write("couidiag file build 2\n");
+                    w.write(SystemClock.uptimeMillis() + " " + line + "\n");
+                }
+                diagStarted = true;
+            } catch (Throwable ignored) {}
         }
 
         /** Called on every Chromium BrowserControlsManager.notifyControlOffsetChanged() scroll frame. */
