@@ -68,6 +68,17 @@ jobs:
           done
           [ -z "$(find apk -path "*/$PKG/CouiBrowserUiEnhancer.smali")" ]
           [ "$replaced" -gt 0 ] || { echo "No COUI classes in the base APK; wrong base?"; exit 1; }
+          # EXPERIMENT: leave the Viz browser-controls offset tags empty, so Viz does not move
+          # the bars or the page on its own
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('apk/smali/tkf.smali')
+          s = p.read_text()
+          call = re.compile(r'^( +)invoke-direct \{v4, v5, v6, v7\}, Lorg/chromium/cc/input/BrowserControlsOffsetTags;-><init>', re.M)
+          assert len(call.findall(s)) == 1, 'offset tag constructor not found'
+          p.write_text(call.sub(lambda m: ''.join(f'{m[1]}const/4 v{n}, 0x0\n\n' for n in (5, 6, 7)) + m[0], s))
+          print('PATCHED offset tags')
+          PY
           # a separate new dex avoids the 64k reference limit of the existing ones
           n=2; while [ -e "apk/smali_classes$n" ]; do n=$((n+1)); done
           mkdir -p "apk/smali_classes$n"
@@ -105,7 +116,7 @@ jobs:
           base, new = zipfile.ZipFile('base.apk'), zipfile.ZipFile('dist/titanium-coui-r19.apk')
           assert new.testzip() is None
           dex = b''.join(new.read(n) for n in new.namelist() if n.startswith('classes') and n.endswith('.dex'))
-          for marker in (b'CouiSuggestionsCardDrawable', b'couidiag file build 3'):
+          for marker in (b'CouiSuggestionsCardDrawable', b'couidiag file build 4'):
               assert marker in dex, marker
               print('found', marker.decode())
           libs = lambda z: {i.filename: (i.file_size, i.compress_type) for i in z.infolist() if i.filename.endswith('.so')}
